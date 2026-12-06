@@ -13,7 +13,7 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    # 1. 初始化 MSYS2 (仅安装基础工具，不装库)
+    # 1. 初始化 MSYS2，只装编译器，MuPDF 单独靠重试安装
     - name: Setup MSYS2
       uses: msys2/setup-msys2@v2
       with:
@@ -25,42 +25,50 @@ jobs:
           mingw-w64-x86_64-make
           mingw-w64-x86_64-pkg-config
 
-    # 2. 换源并安装 MuPDF (核心修复步骤)
-    - name: Install MuPDF with mirror
+    # 2. 关键修复：关闭下载速度保护 + 重试循环，安装 libmupdf
+    - name: Install MuPDF (retry mode)
       run: |
-        echo "正在配置国内镜像源..."
-        # 写入清华/中科大镜像源，解决 GitHub 访问官方源超时的问题
-        cat > /etc/pacman.d/mirrorlist.mingw << 'EOF'
-        Server = https://mirrors.tuna.tsinghua.edu.cn/msys2/mingw/x86_64/
-        Server = https://mirrors.ustc.edu.cn/msys2/mingw/x86_64/
-        EOF
+        install_with_retry() {
+          pkg="$1"
+          for i in 1 2 3 4 5; do
+            echo "==> 第 $i 次尝试安装 $pkg ..."
+            if pacman --disable-内部工具-timeout -S --noconfirm --needed "$pkg"; then
+              echo "==> $pkg 安装成功"
+              return 0
+            fi
+            echo "==> 第 $i 次失败，等待 10 秒后重试..."
+            sleep 10
+          done
+          echo "==> $pkg 连续 5 次失败"
+          return 1
+        }
 
-        cat > /etc/pacman.d/mirrorlist.msys << 'EOF'
-        Server = https://mirrors.tuna.tsinghua.edu.cn/msys2/msys/x86_64/
-        Server = https://mirrors.ustc.edu.cn/msys2/msys/x86_64/
-        EOF
+        # 先刷新数据库（同样关闭超时保护）
+        for i in 1 2 3; do
+          echo "==> 第 $i 次刷新数据库..."
+          if pacman --disable-内部工具-timeout -Sy --noconfirm; then
+            break
+          fi
+          sleep 10
+        done
 
-        echo "正在刷新数据库并安装 libmupdf..."
-        pacman -Sy --noconfirm
-        pacman -S --noconfirm --needed mingw-w64-x86_64-libmupdf
-        
-        echo "正在验证头文件是否安装成功..."
-        # 强制检查文件是否存在，如果不存在则报错停止，避免后续编译浪费时间
-        if [ ! -f "/mingw64/include/mupdf/fitz.h" ]; then
-          echo "❌ 错误：/mingw64/include/mupdf/fitz.h 仍然不存在！安装失败。"
+        # 安装 MuPDF 库
+        install_with_retry mingw-w64-x86_64-libmupdf
+
+        # 验证头文件
+        if [ ! -f /mingw64/include/mupdf/fitz.h ]; then
+          echo "fitz.h 仍然不存在，安装失败"
           exit 1
         fi
-        echo "✅ 成功找到 fitz.h！"
+        echo "已成功找到 fitz.h："
         ls -l /mingw64/include/mupdf/fitz.h
       shell: msys2 {0}
 
-    # 3. 编译项目
     - name: Compile with Make
       run: |
         make
       shell: msys2 {0}
 
-    # 4. 上传编译好的程序
     - name: Upload Executable
       uses: actions/upload-artifact@v4
       with:

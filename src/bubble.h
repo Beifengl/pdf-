@@ -7,7 +7,7 @@
 
 /* 单条尺寸标注气泡 */
 typedef struct {
-    int    no;          /* 自动编号 */
+    int    no;          /* 自动编号（添加时递增，1-based） */
     int    seq;         /* 用户手动排序号（0=未设置） */
     int    page;        /* 所在页码（1-based） */
     double x, y;        /* PDF 坐标（点） */
@@ -16,24 +16,15 @@ typedef struct {
 
 /* 气泡图层 */
 typedef struct {
-    Bubble *d;          /* 动态数组 */
-    size_t  n;          /* 当前数量 */
-    size_t  cap;        /* 容量 */
+    Bubble *d;
+    size_t  n;
+    size_t  cap;
 } BubbleLayer;
 
-/* 初始化图层 */
-void layer_init(BubbleLayer *L);
-
-/* 释放图层内存 */
-void layer_free(BubbleLayer *L);
-
-/* 添加一条气泡，返回指针 */
-Bubble *layer_add(BubbleLayer *L, int page, double x, double y, const char *text);
-
-/* 按页码筛选，返回新图层（调用者负责 layer_free） */
+void        layer_init(BubbleLayer *L);
+void        layer_free(BubbleLayer *L);
+Bubble     *layer_add(BubbleLayer *L, int page, double x, double y, const char *text);
 BubbleLayer layer_filter_page(const BubbleLayer *L, int page);
-
-/* 重新编号（按页码+Y坐标排序后重编 seq） */
-void layer_renumber(BubbleLayer *L);
+void        layer_renumber(BubbleLayer *L);
 
 #endif /* BUBBLE_H */

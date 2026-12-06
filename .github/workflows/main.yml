@@ -10,14 +10,25 @@ jobs:
   build:
     runs-on: windows-2022
 
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgJsonGlob: 'vcpkg.json'
+      - name: Clone & bootstrap vcpkg
+        shell: pwsh
+        run: |
+          # 用最新 master 保证 libmupdf 存在；如需锁定版本换成 --branch <tag> --depth 1
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_ROOT\vcpkg.exe" install libmupdf:x64-windows-static
 
       - name: Configure CMake
         shell: pwsh

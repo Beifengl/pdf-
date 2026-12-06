@@ -14,13 +14,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup vcpkg (cached)
+      - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
         with:
-          # vcpkg 2025.02.14 标签对应的完整 SHA1
-          vcpkgGitCommitId: 'b621d50d40f62c8cbefe44ec7c64d2f5b4c78175'
           vcpkgJsonGlob: 'vcpkg.json'
-          binaryCache: true
 
       - name: Configure CMake
         shell: pwsh

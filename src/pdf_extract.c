@@ -1,5 +1,6 @@
 #include "pdf_extract.h"
 #include <mupdf/fitz.h>
+#include <windows.h>          /* WideCharToMultiByte, CP_UTF8 */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -12,7 +13,6 @@ static int is_num_char(char c) {
     return (c >= '0' && c <= '9') || c == '.';
 }
 
-/* 解析尺寸文本，返回 1=是尺寸，0=不是 */
 int dim_parse(const char *text, DimRecord *rec) {
     if (!text || !text[0]) return 0;
 
@@ -25,12 +25,11 @@ int dim_parse(const char *text, DimRecord *rec) {
     if (p[0] == 0xC3 && p[1] == 0x98) {
         rec->is_diameter = 1;
         p += 2;
-    } else if (toupper(*p) == 'R' && is_num_char((char)p[1])) {
+    } else if (toupper((unsigned char)*p) == 'R' && is_num_char((char)p[1])) {
         rec->is_radius = 1;
         p++;
     }
 
-    /* 公称值 */
     char numBuf[32];
     int ni = 0;
     while (is_num_char((char)*p) && ni < 31) numBuf[ni++] = (char)*p++;
@@ -83,7 +82,61 @@ static int is_dimension_text(const char *text) {
     return dim_parse(text, &rec);
 }
 
-/* ===== 主提取函数（MuPDF 1.24+ 新 API） ===== */
+/* ===== MuPDF 1.26: 从 fz_stext_line 拼接 UTF-8 文本 =====
+ * 1.26 移除了 fz_stext_span，字符改为 fz_stext_char 链表。
+ * 间距 > size*1.2 时补一个空格，避免 "Ø25±0.1" 被压成一体。
+ */
+static void line_get_text(fz_stext_line *line, char *out, size_t outsz) {
+    if (!out || outsz == 0) return;
+    out[0] = '\0';
+
+    size_t oi = 0;
+    fz_stext_char *ch = line->first_char;
+    fz_point prev = {0, 0};
+    int first = 1;
+
+    while (ch) {
+        if (!first) {
+            float gap = ch->origin.x - prev.x;
+            float sz  = (ch->size > 0) ? ch->size : 10.0f;
+            if (gap > sz * 1.2f) {
+                if (oi + 1 < outsz) out[oi++] = ' ';
+            }
+        }
+
+        unsigned int c = (unsigned int)ch->c;
+
+        if (c < 0x80) {
+            if (oi + 1 < outsz) out[oi++] = (char)c;
+        } else if (c < 0x800) {
+            if (oi + 2 < outsz) {
+                out[oi++] = (char)(0xC0 | (c >> 6));
+                out[oi++] = (char)(0x80 | (c & 0x3F));
+            }
+        } else if (c < 0x10000) {
+            if (oi + 3 < outsz) {
+                out[oi++] = (char)(0xE0 | (c >> 12));
+                out[oi++] = (char)(0x80 | ((c >> 6) & 0x3F));
+                out[oi++] = (char)(0x80 | (c & 0x3F));
+            }
+        } else {
+            if (oi + 4 < outsz) {
+                out[oi++] = (char)(0xF0 | (c >> 18));
+                out[oi++] = (char)(0x80 | ((c >> 12) & 0x3F));
+                out[oi++] = (char)(0x80 | ((c >> 6) & 0x3F));
+                out[oi++] = (char)(0x80 | (c & 0x3F));
+            }
+        }
+
+        prev = ch->origin;
+        first = 0;
+        ch = ch->next;
+    }
+
+    out[oi] = '\0';
+}
+
+/* ===== 主提取函数（MuPDF 1.26 API） ===== */
 int pdf_extract_dimensions(const wchar_t *pdfPath, BubbleLayer *L) {
     if (!pdfPath || !L) return 0;
 
@@ -116,15 +169,20 @@ int pdf_extract_dimensions(const wchar_t *pdfPath, BubbleLayer *L) {
 
             for (fz_stext_block *blk = tp->first_block; blk; blk = blk->next) {
                 if (blk->type != FZ_STEXT_BLOCK_TEXT) continue;
-                for (fz_stext_line *line = blk->first_line; line; line = line->next) {
-                    for (fz_stext_span *span = line->first_span; span; span = span->next) {
-                        if (!span->text || !span->text[0]) continue;
-                        double cx = (span->bbox.x0 + span->bbox.x1) / 2.0;
-                        double cy = (span->bbox.y0 + span->bbox.y1) / 2.0;
-                        if (is_dimension_text(span->text)) {
-                            layer_add(L, pg + 1, cx, cy, span->text);
-                            total++;
-                        }
+
+                /* 1.26: first_line 位于 union u.t 中 */
+                for (fz_stext_line *line = blk->u.t.first_line; line; line = line->next) {
+                    char text[1024];
+                    line_get_text(line, text, sizeof(text));
+                    if (!text[0]) continue;
+
+                    /* 用 line 的 bbox 中心作为气泡位置 */
+                    double cx = (line->bbox.x0 + line->bbox.x1) / 2.0;
+                    double cy = (line->bbox.y0 + line->bbox.y1) / 2.0;
+
+                    if (is_dimension_text(text)) {
+                        layer_add(L, pg + 1, cx, cy, text);
+                        total++;
                     }
                 }
             }
@@ -136,9 +194,9 @@ int pdf_extract_dimensions(const wchar_t *pdfPath, BubbleLayer *L) {
         fz_drop_document(ctx, doc);
     }
     fz_catch(ctx) {
-        /* 静默：逐页容错，保持已提取结果 */
+        /* 逐页容错，保留已提取结果 */
     }
 
     fz_drop_context(ctx);
     return total;
-}
+    }

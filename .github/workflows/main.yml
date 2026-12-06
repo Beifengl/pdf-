@@ -1,40 +1,40 @@
-name: Build PDF App
+name: Windows Build
 
 on:
   push:
     branches: [ main, master ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
+    runs-on: windows-2022
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
+      - name: Setup vcpkg (cached)
+        uses: lukka/run-vcpkg@v11
         with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkg-config
-            mingw-w64-x86_64-libmupdf
+          vcpkgGitCommitId: '2025.02.14'
+          vcpkgJsonGlob: 'vcpkg.json'
+          binaryCache: true
 
-      - name: Configure
-        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
+      - name: Configure CMake
+        shell: pwsh
+        run: >
+          cmake -B build -S .
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
 
-      - name: Upload
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pdf_app-windows
-          path: build/pdf_app.exe
+          name: PdfBubbleTool-win-x64
+          path: build/Release/PdfBubbleTool.exe
+          if-no-files-found: error

@@ -1,29 +1,34 @@
-cmake_minimum_required(VERSION 3.15)
-project(pdf_app C)
+cmake_minimum_required(VERSION 3.20)
+project(PdfBubbleTool C)
 
-set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-# 自动收集 src 下所有源文件
-file(GLOB_RECURSE SOURCES "src/*.c")
+# vcpkg 的 libmupdf 在 Windows 只提供静态 triplet，必须先 find 再链接
+find_package(unofficial-libmupdf CONFIG REQUIRED)
 
-# 查找 MuPDF
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MUPDF REQUIRED IMPORTED_TARGET libmupdf)
-
-# 生成可执行文件
-add_executable(${PROJECT_NAME} ${SOURCES})
-
-# 头文件搜索路径
-target_include_directories(${PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
+add_executable(PdfBubbleTool WIN32
+    src/main.c
+    src/bubble.c
+    src/bubble.h
+    src/pdf_extract.c
+    src/pdf_extract.h
 )
 
-# 链接 MuPDF 及 Windows 系统库
-target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::MUPDF)
+target_include_directories(PdfBubbleTool PRIVATE src)
 
-if(WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE
-        gdi32 comdlg32 gdiplus ws2_32 ole32 shell32
-    )
+target_link_libraries(PdfBubbleTool PRIVATE
+    unofficial::libmupdf::libmupdf
+    comctl32 comdlg32 shell32
+)
+
+target_compile_definitions(PdfBubbleTool PRIVATE
+    UNICODE _UNICODE
+    WIN32_LEAN_AND_MEAN
+    _CRT_SECURE_NO_WARNINGS
+)
+
+if (MSVC)
+    target_compile_options(PdfBubbleTool PRIVATE /W3 /utf-8)
 endif()

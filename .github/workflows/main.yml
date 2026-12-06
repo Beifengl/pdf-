@@ -1,4 +1,4 @@
-name: Build PDF Tool
+name: Build PDF App
 
 on:
   push:
@@ -8,34 +8,33 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
 
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Setup MSYS2 (minimal)
-      uses: msys2/setup-msys2@v2
-      with:
-        msystem: MINGW64
-        update: true
-        install: >-
-          base-devel
-          git
-          mingw-w64-x86_64-gcc
-          mingw-w64-x86_64-make
-          mingw-w64-x86_64-pkg-config
-          mingw-w64-x86_64-cmake
-        pacman: |
-          mingw-w64-x86_64-libmupdf
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-libmupdf
 
-    - name: Compile
-      run: |
-        make
-      shell: msys2 {0}
+      - name: Configure
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
 
-    - name: Upload Executable
-      uses: actions/upload-artifact@v4
-      with:
-        name: PDF截转工具-Windows版
-        path: "*.exe"
-        if-no-files-found: error
+      - name: Build
+        run: cmake --build build
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf_app-windows
+          path: build/pdf_app.exe

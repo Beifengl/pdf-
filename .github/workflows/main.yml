@@ -11,12 +11,14 @@ jobs:
     runs-on: windows-2022
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Setup vcpkg (cached)
         uses: lukka/run-vcpkg@v11
         with:
-          vcpkgGitCommitId: '2025.02.14'
+          # vcpkg 2025.02.14 标签对应的完整 SHA1
+          vcpkgGitCommitId: 'b621d50d40f62c8cbefe44ec7c64d2f5b4c78175'
           vcpkgJsonGlob: 'vcpkg.json'
           binaryCache: true
 

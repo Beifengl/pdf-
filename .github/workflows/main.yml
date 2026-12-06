@@ -6,36 +6,33 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows:
+  build:
     runs-on: windows-latest
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    # 1. 仅初始化 MSYS2 环境
-    - name: Setup MSYS2
+    - name: Setup MSYS2 (minimal)
       uses: msys2/setup-msys2@v2
       with:
         msystem: MINGW64
         update: true
+        install: >-
+          base-devel
+          git
+          mingw-w64-x86_64-gcc
+          mingw-w64-x86_64-make
+          mingw-w64-x86_64-pkg-config
+          mingw-w64-x86_64-cmake
+        pacman: |
+          mingw-w64-x86_64-libmupdf
 
-    # 2. 强制刷新数据库并安装依赖 (解决 target not found)
-    - name: Install dependencies
+    - name: Compile
       run: |
-        pacman -Syy --noconfirm
-        pacman -S --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-libmupdf mingw-w64-x86_64-pkg-config
-      shell: msys2 {0}
-
-    # 3. 编译项目
-    - name: Compile with Make
-      run: |
-        export CFLAGS="-I/mingw64/include"
-        export LDFLAGS="-L/mingw64/lib"
         make
       shell: msys2 {0}
 
-    # 4. 上传编译好的程序
     - name: Upload Executable
       uses: actions/upload-artifact@v4
       with:

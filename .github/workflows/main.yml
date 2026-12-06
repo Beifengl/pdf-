@@ -1,9 +1,9 @@
-name: Build PDF Bubble Tool
+name: Build PDF Tool
 
-# 触发条件：当推送到 main 分支，或者手动触发时运行
+# 触发条件：当推送到 main 或 master 分支，或者手动触发时运行
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -12,52 +12,35 @@ jobs:
 
     steps:
     # 1. 检出代码
-    - name: Checkout code
+    - name: Checkout repository
       uses: actions/checkout@v4
 
-    # 2. 配置 MSYS2 环境并安装 MinGW-w64 工具链 (GCC, Make, 7z等)
-    - name: Setup MSYS2
+    # 2. 设置 MSYS2 环境并安装依赖
+    # 这里安装了编译器(gcc)、构建工具(make) 以及 MuPDF 库
+    - name: Setup MSYS2 and install dependencies
       uses: msys2/setup-msys2@v2
       with:
+        msystem: MINGW64
         update: true
         install: >-
-          mingw-w64-x86_64-toolchain
-          make
-          p7zip
+          mingw-w64-x86_64-gcc
+          mingw-w64-x86_64-make
+          mingw-w64-x86_64-libmupdf
+          mingw-w64-x86_64-pkg-config
 
-    # 3. 下载并解压 MuPDF 预编译库 (以 1.23.0 版本为例)
-    - name: Download and Extract MuPDF
-      shell: msys2 {0}
+    # 3. 编译项目
+    - name: Compile with Make
       run: |
-        echo "正在下载 MuPDF..."
-        curl -L -o mupdf.zip https://mupdf.com/downloads/archive/mupdf-1.23.0-windows.zip
-        echo "正在解压 MuPDF..."
-        7z x mupdf.zip -y
-        # 将解压后的文件夹重命名为固定的 mupdf，方便 Makefile 引用
-        mv mupdf-1.23.0-windows mupdf
-        ls -la mupdf
-
-    # 4. 编译项目
-    - name: Build Project
-      shell: msys2 {0}
-      run: |
-        echo "开始编译..."
+        # 如果需要，可以在这里显式设置环境变量
+        export CFLAGS="-I/mingw64/include"
+        export LDFLAGS="-L/mingw64/lib"
         make
-        echo "编译完成！"
-        ls -la *.exe
-
-    # 5. 打包产物 (将 exe 和相关必要文件打包)
-    - name: Package Artifact
       shell: msys2 {0}
-      run: |
-        mkdir dist
-        cp "PDF截转工具.exe" dist/
-        # 如果你有需要随程序发布的配置文件，也可以在这里 cp 到 dist 目录
-        7z a PDF-Bubble-Tool-Windows.zip dist/
 
-    # 6. 上传为 GitHub Actions 构建产物 (Artifacts)
-    - name: Upload Artifact
+    # 4. 上传编译好的程序
+    - name: Upload Executable
       uses: actions/upload-artifact@v4
       with:
-        name: PDF-Bubble-Tool-Windows
-        path: PDF-Bubble-Tool-Windows.zip
+        name: PDF截转工具-Windows版
+        path: "*.exe"
+        if-no-files-found: error

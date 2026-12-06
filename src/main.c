@@ -1,7 +1,4 @@
 /* main.c - PDF 截转工具 主程序 */
-#define UNICODE
-#define _UNICODE
-#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -181,7 +178,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd, NULL, TRUE);
             break;
         case ID_BTN_FIT: {
-            /* 适应视图宽度 */
             RECT rc;
             GetClientRect(hwnd, &rc);
             int viewW = rc.right - 300;
@@ -428,7 +424,7 @@ void RenderCurrentPage(void) {
         BITMAPINFO bmi = {0};
         bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
         bmi.bmiHeader.biWidth       = g_imgW;
-        bmi.bmiHeader.biHeight      = -g_imgH;      /* top-down */
+        bmi.bmiHeader.biHeight      = -g_imgH;
         bmi.bmiHeader.biPlanes      = 1;
         bmi.bmiHeader.biBitCount    = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
@@ -590,14 +586,12 @@ void DrawBubbles(HDC hdc, int viewX, int viewY, int viewW, int viewH) {
     if (ox < viewX) ox = viewX;
     if (oy < viewY) oy = viewY;
 
-    /* 1) 贴页面位图 */
     HDC mem = CreateCompatibleDC(hdc);
     HBITMAP oldBmp = (HBITMAP)SelectObject(mem, g_hPageBmp);
     BitBlt(hdc, ox, oy, g_imgW, g_imgH, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp);
     DeleteDC(mem);
 
-    /* 2) 叠加气泡（页面按左上对齐，故仍需裁剪掉超出部分） */
     HRGN clip = CreateRectRgn(viewX, viewY, viewX + viewW, viewY + viewH);
     SelectClipRgn(hdc, clip);
 
@@ -614,7 +608,6 @@ void DrawBubbles(HDC hdc, int viewX, int viewY, int viewW, int viewH) {
         Bubble *b = &g_layer.d[i];
         if (b->page != g_curPage + 1) continue;
 
-        /* PDF 坐标 → 屏幕坐标 */
         int sx = ox + (int)((b->x - g_pdfX0) * g_zoom);
         int sy = oy + g_imgH - (int)((b->y - g_pdfY0) * g_zoom);
 

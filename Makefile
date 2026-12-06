@@ -1,40 +1,61 @@
-# 编译器
+# ==========================================
+# PDF截转工具 - Makefile for MSYS2/MinGW64
+# ==========================================
+
+# 1. 编译器设置
 CC = gcc
 
-# 编译选项
-# -O2: 优化级别
-# -s: 剥离调试信息，减小体积
-# -Imupdf/include: 引入 MuPDF 头文件路径
-CFLAGS = -O2 -s -Imupdf/include
-
-# 链接选项
-# -static: 静态链接 GCC 运行时库，避免目标电脑缺少 dll
-# -mwindows: 编译为 GUI 程序，不弹出黑框控制台
-# -Lmupdf/lib: 引入 MuPDF 库文件路径
-LDFLAGS = -static -mwindows -Lmupdf/lib
-
-# 依赖库
-# -lmupdf: MuPDF 库
-# -lz: zlib (MuPDF 依赖)
-# -lpthread: 多线程支持
-# -lcomctl32 -lgdi32 -lcomdlg32 -luuid -lole32: Win32 API 依赖
-LIBS = -lmupdf -lz -lpthread -lcomctl32 -lgdi32 -lcomdlg32 -luuid -lole32
-
-# 目标可执行文件名
+# 2. 目标程序名称
 TARGET = PDF截转工具.exe
 
-# 源文件
-SRCS = src/main.c src/bubble.c src/pdf_extract.c
+# 3. 源文件与目标文件
+# 确保 src 目录下有这三个文件
+SRCS = src/main.c src/pdf_extract.c src/bubble.c
+OBJS = $(SRCS:.c=.o)
+
+# 4. 编译选项 (CFLAGS)
+# -Wall: 显示所有警告
+# -O2: 优化代码
+# -I/mingw64/include: 告诉编译器去 MSYS2 的 include 目录找 mupdf/fitz.h
+CFLAGS = -Wall -O2 -I/mingw64/include
+
+# 5. 链接选项 (LDFLAGS & LIBS)
+# -L/mingw64/lib: 告诉编译器去 MSYS2 的 lib 目录找库文件
+LDFLAGS = -L/mingw64/lib
+
+# 链接的库列表：
+# -lmupdf: MuPDF 核心库
+# -lmupdf-third: MuPDF 第三方依赖 (如 freetype, openjpeg 等)
+# -lgdi32 -lcomdlg32 -lwindowscodecs: Windows 图形界面和对话框所需的系统库
+# -lcomctl32: 通用控件库 (用于 ListView, StatusBar 等)
+LIBS = -lmupdf -lmupdf-third -lgdi32 -lcomdlg32 -lwindowscodecs -lcomctl32
+
+# ==========================================
+# 编译规则
+# ==========================================
 
 # 默认目标
 all: $(TARGET)
 
-# 编译链接规则
-$(TARGET): $(SRCS)
-	$(CC) $(CFLAGS) $(SRCS) -o $(TARGET) $(LDFLAGS) $(LIBS)
+# 链接生成可执行文件
+$(TARGET): $(OBJS)
+	@echo "正在链接生成 $(TARGET)..."
+	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LIBS)
+	@echo "编译完成！"
 
-# 清理编译产物
+# 编译源文件生成 .o 目标文件
+# -MMD -MP: 自动生成头文件依赖关系，修改头文件时会自动重新编译
+%.o: %.c
+	@echo "正在编译 $<..."
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# 清理编译生成的中间文件和可执行文件
 clean:
-	rm -f $(TARGET)
+	@echo "正在清理..."
+	rm -f $(OBJS) $(TARGET)
+	rm -f src/*.d
+
+# 引入自动生成的头文件依赖文件 (.d)
+-include $(OBJS:.o=.d)
 
 .PHONY: all clean

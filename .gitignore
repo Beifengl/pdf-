@@ -1,7 +1,0 @@
-build/
-*.exe
-*.o
-*.a
-*.dll
-.vscode/
-.idea/

@@ -1,0 +1,7 @@
+{
+  "name": "pdf-bubble-tool",
+  "version-string": "1.0.0",
+  "dependencies": [
+    "libmupdf"
+  ]
+}

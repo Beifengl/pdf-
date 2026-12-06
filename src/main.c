@@ -1,6 +1,7 @@
-/* main.c - PDF截转工具 主程序 (完整版) */
+/* main.c - PDF 截转工具 主程序 */
 #define UNICODE
 #define _UNICODE
+#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -10,7 +11,6 @@
 #include <math.h>
 
 #include <mupdf/fitz.h>
-#include <mupdf/pdf.h>
 
 #include "bubble.h"
 #include "pdf_extract.h"
@@ -42,32 +42,32 @@ static wchar_t g_pdfPath[MAX_PATH] = {0};
 static fz_context *g_fzCtx = NULL;
 static fz_document *g_fzDoc = NULL;
 static HBITMAP g_hPageBmp = NULL;
-static int g_curPage = 0;       /* 当前页 (0-based) */
+static int g_curPage = 0;
 static int g_pageCount = 0;
 static double g_zoom = 1.0;
-static int g_imgW = 0, g_imgH = 0; /* 渲染后的像素尺寸 */
-static int g_pdfW = 0, g_pdfH = 0; /* PDF 原始点尺寸 */
-static int g_scrollX = 0, g_scrollY = 0;
+static int g_imgW = 0, g_imgH = 0;
+static double g_pdfX0 = 0, g_pdfY0 = 0;
+static double g_pdfW = 0, g_pdfH = 0;
 
-/* ===== 函数前置声明 (解决模块顺序问题) ===== */
+/* ===== 前置声明 ===== */
 LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
-void CreateMenuBar(HWND hwnd);
-void CreateToolBar(HWND hwnd);
-void CreateBubblePanel(HWND hwnd);
-void CreateStatusBar(HWND hwnd);
-void LayoutChildren(HWND hwnd);
+void CreateMenuBar(HWND);
+void CreateToolBar(HWND);
+void CreateBubblePanel(HWND);
+void CreateStatusBar(HWND);
+void LayoutChildren(HWND);
 void OpenPDF(const wchar_t *path);
-void ClosePDF();
-void RenderCurrentPage();
-void RefreshBubbleList();
-void ExportCSV();
+void ClosePDF(void);
+void RenderCurrentPage(void);
+void RefreshBubbleList(void);
+void ExportCSV(void);
 void DrawBubbles(HDC hdc, int viewX, int viewY, int viewW, int viewH);
 
-/* ===== WinMain 入口 ===== */
+/* ===== WinMain ===== */
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow) {
+    (void)hPrev; (void)pCmd;
     g_hInst = hInst;
-    
-    // 注册窗口类
+
     WNDCLASSW wc = {0};
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
@@ -77,10 +77,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow) {
     wc.hIcon         = LoadIcon(NULL, IDI_APPLICATION);
     RegisterClassW(&wc);
 
-    // 初始化通用控件
     InitCommonControls();
 
-    // 创建主窗口
     g_hMain = CreateWindowExW(0, L"PDFBubbleTool",
         L"PDF截转工具 - 矢量PDF尺寸气泡标注",
         WS_OVERLAPPEDWINDOW,
@@ -90,7 +88,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow) {
     ShowWindow(g_hMain, nShow);
     UpdateWindow(g_hMain);
 
-    // 消息循环
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) {
         TranslateMessage(&msg);
@@ -99,7 +96,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmd, int nShow) {
     return (int)msg.wParam;
 }
 
-/* ===== 窗口过程 (完整补全) ===== */
+/* ===== 窗口过程 ===== */
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE:
@@ -114,6 +111,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         LayoutChildren(hwnd);
         InvalidateRect(hwnd, NULL, TRUE);
         return 0;
+
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *mmi = (MINMAXINFO *)lParam;
+        mmi->ptMinTrackSize.x = 900;
+        mmi->ptMinTrackSize.y = 600;
+        return 0;
+    }
 
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
@@ -148,8 +152,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case ID_MENU_EXIT:
             PostQuitMessage(0);
             break;
-        
-        /* 工具栏按钮 */
+
         case ID_BTN_PREV:
             if (g_curPage > 0) {
                 g_curPage--;
@@ -177,14 +180,27 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             RenderCurrentPage();
             InvalidateRect(hwnd, NULL, TRUE);
             break;
-        case ID_BTN_FIT:
-            // 简单适应宽度
-            g_zoom = 1.0; 
+        case ID_BTN_FIT: {
+            /* 适应视图宽度 */
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            int viewW = rc.right - 300;
+            int viewH = rc.bottom - 45 - 25;
+            if (g_pdfW > 0 && g_pdfH > 0) {
+                double zw = (double)viewW / g_pdfW;
+                double zh = (double)viewH / g_pdfH;
+                g_zoom = zw < zh ? zw : zh;
+                if (g_zoom > 4.0) g_zoom = 4.0;
+                if (g_zoom < 0.1) g_zoom = 0.1;
+            }
             RenderCurrentPage();
             InvalidateRect(hwnd, NULL, TRUE);
             break;
+        }
         case ID_BTN_EXTRACT:
             if (g_fzDoc) {
+                layer_free(&g_layer);
+                layer_init(&g_layer);
                 int count = pdf_extract_dimensions(g_pdfPath, &g_layer);
                 wchar_t status[128];
                 wsprintfW(status, L"自动提取完成，共 %d 条标注", count);
@@ -199,23 +215,25 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        
-        // 获取绘图区域 (排除工具栏和列表)
+
         RECT rc;
         GetClientRect(hwnd, &rc);
         int viewX = 0;
-        int viewY = 45; // 工具栏高度
-        int viewW = rc.right - 300; // 减去右侧列表宽度
-        int viewH = rc.bottom - 45 - 25; // 减去工具栏和状态栏
+        int viewY = 45;
+        int viewW = rc.right - 300;
+        int viewH = rc.bottom - 45 - 25;
 
-        // 绘制背景
         FillRect(hdc, &rc, (HBRUSH)(COLOR_WINDOW + 1));
 
-        // 绘制 PDF 页面和气泡
         if (g_hPageBmp) {
             DrawBubbles(hdc, viewX, viewY, viewW, viewH);
+        } else {
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, RGB(120, 120, 120));
+            const wchar_t *hint = L"请通过「文件 → 打开PDF」载入图纸";
+            DrawTextW(hdc, hint, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-        
+
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -228,7 +246,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-/* ===== 以下为实现细节 ===== */
+/* ===== UI 构建 ===== */
 
 void CreateMenuBar(HWND hwnd) {
     HMENU hMenu = CreateMenu();
@@ -268,7 +286,8 @@ void CreateToolBar(HWND hwnd) {
     CreateWindowExW(0, L"BUTTON", L"适应窗口", WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,
         390, 8, 75, 28, hwnd, (HMENU)ID_BTN_FIT, g_hInst, NULL);
 
-    CreateWindowExW(0, L"BUTTON", L"🔍 自动提取尺寸", WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON|BS_DEFPUSHBUTTON,
+    CreateWindowExW(0, L"BUTTON", L"🔍 自动提取尺寸",
+        WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON|BS_DEFPUSHBUTTON,
         480, 8, 130, 28, hwnd, (HMENU)ID_BTN_EXTRACT, g_hInst, NULL);
 }
 
@@ -277,7 +296,8 @@ void CreateBubblePanel(HWND hwnd) {
         WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL,
         0, 0, 300, 600, hwnd, (HMENU)ID_LIST_BUBBLES, g_hInst, NULL);
 
-    SendMessageW(g_hList, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
+    SendMessageW(g_hList, WM_SETFONT,
+                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
 
     LVCOLUMNW col = {0};
     col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
@@ -286,7 +306,7 @@ void CreateBubblePanel(HWND hwnd) {
     ListView_InsertColumn(g_hList, 0, &col);
     col.fmt = LVCFMT_CENTER; col.cx = 45; col.pszText = L"页码";
     ListView_InsertColumn(g_hList, 1, &col);
-    col.fmt = LVCFMT_LEFT; col.cx = 150; col.pszText = L"尺寸文本";
+    col.fmt = LVCFMT_LEFT;   col.cx = 150; col.pszText = L"尺寸文本";
     ListView_InsertColumn(g_hList, 2, &col);
     col.fmt = LVCFMT_CENTER; col.cx = 55; col.pszText = L"X坐标";
     ListView_InsertColumn(g_hList, 3, &col);
@@ -296,7 +316,8 @@ void CreateStatusBar(HWND hwnd) {
     g_hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, NULL,
         WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, hwnd, (HMENU)ID_STATUSBAR, g_hInst, NULL);
-    SendMessageW(g_hStatus, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
+    SendMessageW(g_hStatus, WM_SETFONT,
+                 (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
     int parts[] = {400, 700, -1};
     SendMessageW(g_hStatus, SB_SETPARTS, 3, (LPARAM)parts);
     SendMessageW(g_hStatus, SB_SETTEXTW, 0, (LPARAM)L"就绪 - 请打开PDF文件");
@@ -306,31 +327,48 @@ void LayoutChildren(HWND hwnd) {
     RECT rc;
     GetClientRect(hwnd, &rc);
     int w = rc.right, h = rc.bottom;
+
     SendMessageW(g_hStatus, WM_SIZE, 0, 0);
     RECT rcStatus;
     GetWindowRect(g_hStatus, &rcStatus);
     int statusH = rcStatus.bottom - rcStatus.top;
+
     int listW = 300;
     MoveWindow(g_hList, w - listW, 45, listW - 5, h - 45 - statusH - 5, TRUE);
 }
+
+/* ===== PDF 生命周期 ===== */
 
 void OpenPDF(const wchar_t *path) {
     ClosePDF();
     lstrcpynW(g_pdfPath, path, MAX_PATH);
 
     g_fzCtx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
-    if (!g_fzCtx) return;
+    if (!g_fzCtx) {
+        MessageBoxW(g_hMain, L"MuPDF 上下文创建失败", L"错误", MB_ICONERROR);
+        return;
+    }
 
-    char pathUtf8[MAX_PATH * 4];
-    WideCharToMultiByte(CP_UTF8, 0, path, -1, pathUtf8, sizeof(pathUtf8), NULL, NULL);
+    char pathUtf8[2048] = {0};
+    if (!WideCharToMultiByte(CP_UTF8, 0, path, -1,
+                             pathUtf8, (int)sizeof(pathUtf8), NULL, NULL)) {
+        MessageBoxW(g_hMain, L"路径编码转换失败", L"错误", MB_ICONERROR);
+        ClosePDF();
+        return;
+    }
 
+    int ok = 0;
     fz_try(g_fzCtx) {
         g_fzDoc = fz_open_document(g_fzCtx, pathUtf8);
         g_pageCount = fz_count_pages(g_fzCtx, g_fzDoc);
         g_curPage = 0;
+        ok = 1;
     }
     fz_catch(g_fzCtx) {
         MessageBoxW(g_hMain, L"无法打开PDF文件", L"错误", MB_ICONERROR);
+    }
+
+    if (!ok) {
         ClosePDF();
         return;
     }
@@ -338,153 +376,265 @@ void OpenPDF(const wchar_t *path) {
     layer_init(&g_layer);
     RenderCurrentPage();
     RefreshBubbleList();
+
+    wchar_t status[512];
+    wsprintfW(status, L"已载入：%s   共 %d 页", path, g_pageCount);
+    SendMessageW(g_hStatus, SB_SETTEXTW, 0, (LPARAM)status);
+
     InvalidateRect(g_hMain, NULL, TRUE);
 }
 
-void ClosePDF() {
+void ClosePDF(void) {
     if (g_hPageBmp) { DeleteObject(g_hPageBmp); g_hPageBmp = NULL; }
-    if (g_fzDoc) { fz_drop_document(g_fzCtx, g_fzDoc); g_fzDoc = NULL; }
-    if (g_fzCtx) { fz_drop_context(g_fzCtx); g_fzCtx = NULL; }
+    if (g_fzDoc)    { fz_drop_document(g_fzCtx, g_fzDoc); g_fzDoc = NULL; }
+    if (g_fzCtx)    { fz_drop_context(g_fzCtx); g_fzCtx = NULL; }
+
     g_pageCount = 0;
     g_curPage = 0;
     g_zoom = 1.0;
+    g_imgW = g_imgH = 0;
+    g_pdfW = g_pdfH = 0;
+
     layer_free(&g_layer);
+    layer_init(&g_layer);
+
+    if (g_hList) {
+        ListView_DeleteAllItems(g_hList);
+    }
 }
 
-void RenderCurrentPage() {
+/* ===== 渲染 ===== */
+
+void RenderCurrentPage(void) {
     if (!g_fzDoc || g_curPage < 0 || g_curPage >= g_pageCount) return;
     if (g_hPageBmp) { DeleteObject(g_hPageBmp); g_hPageBmp = NULL; }
 
     fz_try(g_fzCtx) {
         fz_page *page = fz_load_page(g_fzCtx, g_fzDoc, g_curPage);
-        fz_rect bounds = fz_page_bounds(g_fzCtx, page);
-        fz_matrix ctm = fz_scale(g_zoom, g_zoom);
-        
-        g_pdfW = (int)(bounds.x1 - bounds.x0);
-        g_pdfH = (int)(bounds.y1 - bounds.y0);
-        g_imgW = (int)(g_pdfW * g_zoom);
-        g_imgH = (int)(g_pdfH * g_zoom);
+        fz_rect bounds = fz_bound_page(g_fzCtx, page);
+
+        g_pdfX0 = bounds.x0;
+        g_pdfY0 = bounds.y0;
+        g_pdfW  = bounds.x1 - bounds.x0;
+        g_pdfH  = bounds.y1 - bounds.y0;
+
+        g_imgW = (int)(g_pdfW * g_zoom + 0.5);
+        g_imgH = (int)(g_pdfH * g_zoom + 0.5);
+        if (g_imgW <= 0 || g_imgH <= 0) {
+            fz_drop_page(g_fzCtx, page);
+            return;
+        }
 
         BITMAPINFO bmi = {0};
-        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bmi.bmiHeader.biWidth = g_imgW;
-        bmi.bmiHeader.biHeight = -g_imgH;
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        
-        void *bits = NULL;
-        HDC hdc = GetDC(g_hMain);
-        g_hPageBmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-        ReleaseDC(g_hMain, hdc);
+        bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth       = g_imgW;
+        bmi.bmiHeader.biHeight      = -g_imgH;      /* top-down */
+        bmi.bmiHeader.biPlanes      = 1;
+        bmi.bmiHeader.biBitCount    = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
 
-        if (g_hPageBmp) {
+        void *bits = NULL;
+        HDC hdcScreen = GetDC(g_hMain);
+        g_hPageBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS,
+                                      &bits, NULL, 0);
+        ReleaseDC(g_hMain, hdcScreen);
+
+        if (g_hPageBmp && bits) {
+            fz_irect bbox = { 0, 0, g_imgW, g_imgH };
+
             fz_pixmap *pixmap = fz_new_pixmap_with_bbox_and_data(
-                g_fzCtx, fz_device_rgb(g_fzCtx), 
-                fz_irect_from_rect(bounds), NULL, 1, g_imgW, bits);
+                g_fzCtx, fz_device_bgr(g_fzCtx),
+                bbox, NULL, 1, (unsigned char *)bits);
+
             fz_clear_pixmap_with_value(g_fzCtx, pixmap, 0xFF);
-            fz_run_page(g_fzCtx, page, fz_new_draw_device(g_fzCtx, NULL, pixmap), &ctm, NULL);
+
+            fz_matrix ctm = fz_scale((float)g_zoom, (float)g_zoom);
+            ctm = fz_pre_translate(ctm, (float)-bounds.x0, (float)-bounds.y0);
+
+            fz_device *drawDev = fz_new_draw_device(g_fzCtx, fz_identity, pixmap);
+            fz_run_page(g_fzCtx, page, drawDev, ctm, NULL);
+            fz_close_device(g_fzCtx, drawDev);
+            fz_drop_device(g_fzCtx, drawDev);
+
             fz_drop_pixmap(g_fzCtx, pixmap);
         }
+
         fz_drop_page(g_fzCtx, page);
     }
-    fz_catch(g_fzCtx) {}
+    fz_catch(g_fzCtx) {
+        if (g_hPageBmp) { DeleteObject(g_hPageBmp); g_hPageBmp = NULL; }
+    }
 
     wchar_t pageText[32];
     wsprintfW(pageText, L"%d/%d", g_curPage + 1, g_pageCount);
     SetWindowTextW(g_hEditPage, pageText);
+
     wchar_t zoomText[32];
     wsprintfW(zoomText, L"%d%%", (int)(g_zoom * 100));
     SetWindowTextW(g_hEditZoom, zoomText);
 }
 
-void RefreshBubbleList() {
+/* ===== 列表刷新 ===== */
+
+void RefreshBubbleList(void) {
+    if (!g_hList) return;
     ListView_DeleteAllItems(g_hList);
+
+    int row = 0;
     for (size_t i = 0; i < g_layer.n; i++) {
         Bubble *b = &g_layer.d[i];
         if (b->page != g_curPage + 1) continue;
 
-        LVITEMW item = {0};
-        item.mask = LVIF_TEXT;
-        item.iItem = (int)i;
-        
+        wchar_t wText[BUB_TEXT_MAX] = {0};
+        MultiByteToWideChar(CP_UTF8, 0, b->text, -1, wText, BUB_TEXT_MAX);
+
         wchar_t buf[64];
+
+        LVITEMW item = {0};
+        item.mask   = LVIF_TEXT;
+        item.iItem  = row;
         wsprintfW(buf, L"%d", b->seq ? b->seq : b->no);
         item.pszText = buf;
         ListView_InsertItem(g_hList, &item);
 
         wsprintfW(buf, L"%d", b->page);
-        ListView_SetItemText(g_hList, i, 1, buf);
-
-        wchar_t wText[BUB_TEXT_MAX];
-        MultiByteToWideChar(CP_UTF8, 0, b->text, -1, wText, BUB_TEXT_MAX);
-        ListView_SetItemText(g_hList, i, 2, wText);
-
+        ListView_SetItemText(g_hList, row, 1, buf);
+        ListView_SetItemText(g_hList, row, 2, wText);
         wsprintfW(buf, L"%.1f", b->x);
-        ListView_SetItemText(g_hList, i, 3, buf);
+        ListView_SetItemText(g_hList, row, 3, buf);
+
+        row++;
     }
 }
 
-void ExportCSV() {
-    if (g_layer.n == 0) return;
-    
-    // 1. 生成文件名
+/* ===== CSV 导出 ===== */
+
+static void csv_escape(char *out, size_t outsz, const char *in) {
+    if (!out || outsz == 0) return;
+    if (!in) { out[0] = '\0'; return; }
+
+    int needQuote = 0;
+    for (const char *p = in; *p; ++p) {
+        if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r') {
+            needQuote = 1;
+            break;
+        }
+    }
+
+    size_t oi = 0;
+    if (needQuote && oi < outsz - 1) out[oi++] = '"';
+    for (const char *p = in; *p && oi < outsz - 4; ++p) {
+        if (*p == '"') {
+            out[oi++] = '"';
+            out[oi++] = '"';
+        } else {
+            out[oi++] = *p;
+        }
+    }
+    if (needQuote && oi < outsz - 1) out[oi++] = '"';
+    out[oi] = '\0';
+}
+
+void ExportCSV(void) {
+    if (g_layer.n == 0) {
+        MessageBoxW(g_hMain, L"当前没有可导出的标注", L"提示", MB_ICONINFORMATION);
+        return;
+    }
+
     wchar_t filePath[MAX_PATH];
     lstrcpynW(filePath, g_pdfPath, MAX_PATH);
-    wchar_t *dot = wcsrchr(filePath, '.');
-    if (dot) wcscpy(dot, L"_尺寸标注.csv");
+    wchar_t *dot = wcsrchr(filePath, L'.');
+    if (dot && dot > wcsrchr(filePath, L'\\')) wcscpy(dot, L"_尺寸标注.csv");
     else wcscat(filePath, L"_尺寸标注.csv");
 
-    // 2. 创建文件
-    HANDLE hFile = CreateFileW(filePath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE hFile = CreateFileW(filePath, GENERIC_WRITE, 0, NULL,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hFile == INVALID_HANDLE_VALUE) {
         MessageBoxW(g_hMain, L"无法创建CSV文件", L"错误", MB_ICONERROR);
         return;
     }
 
-    // 3. 写入 UTF-8 BOM (防止Excel乱码)
-    unsigned char bom[] = {0xEF, 0xBB, 0xBF};
     DWORD written;
+    const unsigned char bom[] = {0xEF, 0xBB, 0xBF};
     WriteFile(hFile, bom, 3, &written, NULL);
 
-    // 4. 写入表头
     const char *header = "序号,页码,尺寸文本,X坐标,Y坐标\n";
     WriteFile(hFile, header, (DWORD)strlen(header), &written, NULL);
 
-    // 5. 写入数据
     for (size_t i = 0; i < g_layer.n; i++) {
         Bubble *b = &g_layer.d[i];
-        char line[256];
-        // 注意：这里假设 Bubble 结构体里有 x, y, page, text, seq/no
-        sprintf(line, "%d,%d,\"%s\",%.2f,%.2f\n", 
-            b->seq ? b->seq : b->no, b->page, b->text, b->x, b->y);
+        char esc[BUB_TEXT_MAX * 2 + 8];
+        csv_escape(esc, sizeof(esc), b->text);
+
+        char line[BUB_TEXT_MAX * 2 + 128];
+        _snprintf(line, sizeof(line), "%d,%d,%s,%.2f,%.2f\n",
+                  b->seq ? b->seq : b->no, b->page, esc, b->x, b->y);
+        line[sizeof(line) - 1] = '\0';
         WriteFile(hFile, line, (DWORD)strlen(line), &written, NULL);
     }
 
     CloseHandle(hFile);
-    
-    // 6. 提示并打开
-    wchar_t msg[256];
+
+    wchar_t msg[MAX_PATH + 64];
     wsprintfW(msg, L"导出成功！\n%s", filePath);
     MessageBoxW(g_hMain, msg, L"提示", MB_ICONINFORMATION);
-    
-    // 可选：自动打开文件
-    // ShellExecuteW(g_hMain, L"open", filePath, NULL, NULL, SW_SHOWNORMAL);
 }
 
-/* 别忘了补上最后这个绘制函数，如果之前也截断了的话 */
+/* ===== 绘制：页面 + 气泡 ===== */
+
 void DrawBubbles(HDC hdc, int viewX, int viewY, int viewW, int viewH) {
-    // 简单的绘制逻辑示例
     if (!g_hPageBmp) return;
-    
-    HDC hdcMem = CreateCompatibleDC(hdc);
-    HBITMAP hOldBmp = (HBITMAP)SelectObject(hdcMem, g_hPageBmp);
-    
-    // 居中绘制
-    int x = viewX + (viewW - g_imgW) / 2;
-    int y = viewY + (viewH - g_imgH) / 2;
-    
-    StretchBlt(hdc, x, y, g_imgW, g_imgH, hdcMem, 0, 0, g_imgW, g_imgH, SRCCOPY);
-    
-    SelectObject(hdcMem, hOldBmp);
-    DeleteDC(hdcMem);
+
+    int ox = viewX + (viewW - g_imgW) / 2;
+    int oy = viewY + (viewH - g_imgH) / 2;
+    if (ox < viewX) ox = viewX;
+    if (oy < viewY) oy = viewY;
+
+    /* 1) 贴页面位图 */
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP oldBmp = (HBITMAP)SelectObject(mem, g_hPageBmp);
+    BitBlt(hdc, ox, oy, g_imgW, g_imgH, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, oldBmp);
+    DeleteDC(mem);
+
+    /* 2) 叠加气泡（页面按左上对齐，故仍需裁剪掉超出部分） */
+    HRGN clip = CreateRectRgn(viewX, viewY, viewX + viewW, viewY + viewH);
+    SelectClipRgn(hdc, clip);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(220, 30, 30));
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(220, 30, 30));
+    HPEN oldPen = SelectObject(hdc, pen);
+    HBRUSH oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    HFONT oldFont = (HFONT)SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+
+    const int R = 14;
+
+    for (size_t i = 0; i < g_layer.n; i++) {
+        Bubble *b = &g_layer.d[i];
+        if (b->page != g_curPage + 1) continue;
+
+        /* PDF 坐标 → 屏幕坐标 */
+        int sx = ox + (int)((b->x - g_pdfX0) * g_zoom);
+        int sy = oy + g_imgH - (int)((b->y - g_pdfY0) * g_zoom);
+
+        if (sx + R < viewX || sx - R > viewX + viewW) continue;
+        if (sy + R < viewY || sy - R > viewY + viewH) continue;
+
+        Ellipse(hdc, sx - R, sy - R, sx + R, sy + R);
+
+        wchar_t num[16];
+        wsprintfW(num, L"%d", b->seq ? b->seq : b->no);
+        RECT tr = { sx - R, sy - R, sx + R, sy + R };
+        DrawTextW(hdc, num, -1, &tr,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    SelectObject(hdc, oldFont);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(pen);
+
+    SelectClipRgn(hdc, NULL);
+    DeleteObject(clip);
 }
